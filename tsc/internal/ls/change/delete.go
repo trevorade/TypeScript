@@ -24,7 +24,7 @@ func deleteDeclaration(t *Tracker, deletedNodesInLists map[*ast.Node]bool, sourc
 			// Lambdas with exactly one parameter are special because, after removal, there
 			// must be an empty parameter list (i.e. `()`) and this won't necessarily be the
 			// case if the parameter is simply removed (e.g. in `x => 1`).
-			t.ReplaceTextRangeWithText(sourceFile, t.GetAdjustedRange(sourceFile, node, node, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionInclude), "()")
+			t.ReplaceTextRangeWithText(sourceFile, t.GetAdjustedRange(sourceFile, node, node, LeadingTriviaOptionExclude, TrailingTriviaOptionExclude), "()")
 		} else {
 			deleteNodeInList(t, deletedNodesInLists, sourceFile, node)
 		}
@@ -40,14 +40,14 @@ func deleteDeclaration(t *Tracker, deletedNodesInLists map[*ast.Node]bool, sourc
 		} else if hasJSDocNodes(node) {
 			leadingTrivia = LeadingTriviaOptionJSDoc
 		}
-		deleteNode(t, sourceFile, node, leadingTrivia, TrailingTriviaOptionInclude)
+		deleteNode(t, sourceFile, node, leadingTrivia, TrailingTriviaOptionNone)
 
 	case ast.KindBindingElement:
 		pattern := node.Parent
 		preserveComma := pattern.Kind == ast.KindArrayBindingPattern &&
 			node != pattern.AsBindingPattern().Elements.Nodes[len(pattern.AsBindingPattern().Elements.Nodes)-1]
 		if preserveComma {
-			deleteNode(t, sourceFile, node, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionExclude)
+			deleteNode(t, sourceFile, node, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionNone)
 		} else {
 			deleteNodeInList(t, deletedNodesInLists, sourceFile, node)
 		}
@@ -78,25 +78,25 @@ func deleteDeclaration(t *Tracker, deletedNodesInLists map[*ast.Node]bool, sourc
 		deleteNode(t, sourceFile, node, LeadingTriviaOptionExclude, TrailingTriviaOptionInclude)
 
 	case ast.KindFunctionKeyword:
-		deleteNode(t, sourceFile, node, LeadingTriviaOptionExclude, TrailingTriviaOptionInclude)
+		deleteNode(t, sourceFile, node, LeadingTriviaOptionExclude, TrailingTriviaOptionNone)
 
 	case ast.KindClassDeclaration, ast.KindFunctionDeclaration:
 		leadingTrivia := LeadingTriviaOptionStartLine
 		if hasJSDocNodes(node) {
 			leadingTrivia = LeadingTriviaOptionJSDoc
 		}
-		deleteNode(t, sourceFile, node, leadingTrivia, TrailingTriviaOptionInclude)
+		deleteNode(t, sourceFile, node, leadingTrivia, TrailingTriviaOptionNone)
 
 	default:
 		if node.Parent == nil {
 			// a misbehaving client can reach here with the SourceFile node
-			deleteNode(t, sourceFile, node, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionInclude)
+			deleteNode(t, sourceFile, node, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionNone)
 		} else if node.Parent.Kind == ast.KindImportClause && node.Parent.AsImportClause().Name() == node {
 			deleteDefaultImport(t, sourceFile, node.Parent)
 		} else if node.Parent.Kind == ast.KindCallExpression && slices.Contains(node.Parent.AsCallExpression().Arguments.Nodes, node) {
 			deleteNodeInList(t, deletedNodesInLists, sourceFile, node)
 		} else {
-			deleteNode(t, sourceFile, node, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionInclude)
+			deleteNode(t, sourceFile, node, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionNone)
 		}
 	}
 }
@@ -105,7 +105,7 @@ func deleteDefaultImport(t *Tracker, sourceFile *ast.SourceFile, importClause *a
 	clause := importClause.AsImportClause()
 	if clause.NamedBindings == nil {
 		// Delete the whole import
-		deleteNode(t, sourceFile, importClause.Parent, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionInclude)
+		deleteNode(t, sourceFile, importClause.Parent, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionNone)
 	} else {
 		// import |d,| * as ns from './file'
 		name := clause.Name()
@@ -116,7 +116,7 @@ func deleteDefaultImport(t *Tracker, sourceFile *ast.SourceFile, importClause *a
 			end := scanner.SkipTriviaEx(sourceFile.Text(), nextToken.End(), &scanner.SkipTriviaOptions{StopAfterLineBreak: false, StopAtComments: true})
 			t.ReplaceTextRangeWithText(sourceFile, core.NewTextRange(start, end), "")
 		} else {
-			deleteNode(t, sourceFile, name, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionInclude)
+			deleteNode(t, sourceFile, name, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionNone)
 		}
 	}
 }
@@ -137,7 +137,7 @@ func deleteImportBinding(t *Tracker, sourceFile *ast.SourceFile, node *ast.Node)
 		// |import { a } from './file'|
 		importDecl := ast.FindAncestorKind(node, ast.KindImportDeclaration)
 		debug.Assert(importDecl != nil, "importDecl should not be nil")
-		deleteNode(t, sourceFile, importDecl, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionInclude)
+		deleteNode(t, sourceFile, importDecl, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionNone)
 	}
 }
 
@@ -149,7 +149,7 @@ func deleteVariableDeclaration(t *Tracker, deletedNodesInLists map[*ast.Node]boo
 		openParen := astnav.FindChildOfKind(parent, ast.KindOpenParenToken, sourceFile)
 		closeParen := astnav.FindChildOfKind(parent, ast.KindCloseParenToken, sourceFile)
 		debug.Assert(openParen != nil && closeParen != nil, "catch clause should have parens")
-		t.DeleteNodeRange(sourceFile, openParen, closeParen, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionInclude)
+		t.DeleteNodeRange(sourceFile, openParen, closeParen, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionNone)
 		return
 	}
 
@@ -164,14 +164,14 @@ func deleteVariableDeclaration(t *Tracker, deletedNodesInLists map[*ast.Node]boo
 		t.ReplaceNode(sourceFile, node, t.NodeFactory.NewObjectLiteralExpression(t.NodeFactory.NewNodeList([]*ast.Node{}), false), nil)
 
 	case ast.KindForStatement:
-		deleteNode(t, sourceFile, parent, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionInclude)
+		deleteNode(t, sourceFile, parent, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionNone)
 
 	case ast.KindVariableStatement:
 		leadingTrivia := LeadingTriviaOptionStartLine
 		if hasJSDocNodes(gp) {
 			leadingTrivia = LeadingTriviaOptionJSDoc
 		}
-		deleteNode(t, sourceFile, gp, leadingTrivia, TrailingTriviaOptionInclude)
+		deleteNode(t, sourceFile, gp, leadingTrivia, TrailingTriviaOptionNone)
 
 	default:
 		debug.Fail("Unexpected grandparent kind: " + gp.Kind.String())
@@ -193,7 +193,7 @@ func deleteNodeInList(t *Tracker, deletedNodesInLists map[*ast.Node]bool, source
 	debug.Assert(index != -1, "node should be in containing list")
 
 	if len(containingList.Nodes) == 1 {
-		deleteNode(t, sourceFile, node, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionInclude)
+		deleteNode(t, sourceFile, node, LeadingTriviaOptionIncludeAll, TrailingTriviaOptionNone)
 		return
 	}
 
@@ -225,7 +225,7 @@ func (t *Tracker) startPositionToDeleteNodeInList(sourceFile *ast.SourceFile, no
 
 func (t *Tracker) endPositionToDeleteNodeInList(sourceFile *ast.SourceFile, node *ast.Node, prevNode *ast.Node, nextNode *ast.Node) int {
 	end := t.startPositionToDeleteNodeInList(sourceFile, nextNode)
-	if prevNode == nil || positionsAreOnSameLine(t.getAdjustedEndPosition(sourceFile, node, TrailingTriviaOptionInclude), end, sourceFile) {
+	if prevNode == nil || positionsAreOnSameLine(t.getAdjustedEndPosition(sourceFile, node, TrailingTriviaOptionNone), end, sourceFile) {
 		return end
 	}
 	token := astnav.FindPrecedingToken(sourceFile, astnav.GetStartOfNode(nextNode, sourceFile, false))
