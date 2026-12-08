@@ -39,6 +39,38 @@ func TestGetContainingList_NamedImports(t *testing.T) {
 	}
 }
 
+func TestGetContainingList_FunctionType(t *testing.T) {
+	t.Parallel()
+
+	text := `type F = <T, U>(a: T, b: U) => void;`
+	sourceFile := parser.ParseSourceFile(ast.SourceFileParseOptions{
+		FileName: "/test.ts",
+		PathKey:  "/test.ts",
+	}, text, core.ScriptKindTS)
+
+	var typeParams []*ast.Node
+	forEachDescendantOfKind(sourceFile.AsNode(), ast.KindTypeParameter, func(node *ast.Node) {
+		typeParams = append(typeParams, node)
+	})
+	assert.Equal(t, len(typeParams), 2)
+	for _, tp := range typeParams {
+		list := format.GetContainingList(tp, sourceFile)
+		assert.Assert(t, list != nil, "GetContainingList should return non-nil for FunctionType type parameter")
+		assert.Equal(t, len(list.Nodes), 2)
+	}
+
+	var params []*ast.Node
+	forEachDescendantOfKind(sourceFile.AsNode(), ast.KindParameter, func(node *ast.Node) {
+		params = append(params, node)
+	})
+	assert.Equal(t, len(params), 2)
+	for _, p := range params {
+		list := format.GetContainingList(p, sourceFile)
+		assert.Assert(t, list != nil, "GetContainingList should return non-nil for FunctionType parameter")
+		assert.Equal(t, len(list.Nodes), 2)
+	}
+}
+
 func forEachDescendantOfKind(node *ast.Node, kind ast.Kind, action func(*ast.Node)) {
 	node.ForEachChild(func(child *ast.Node) bool {
 		if child.Kind == kind {
