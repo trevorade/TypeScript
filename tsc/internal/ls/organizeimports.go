@@ -139,7 +139,9 @@ func organizeImportsWorker(
 		return
 	}
 
-	// Header comment preservation is handled via LeadingTriviaOptionExclude in the change tracker below
+	// Leave leading trivia on the first import in place (typically the file header comment)
+	// while preserving leading comments on subsequent imports as they move.
+	changeTracker.AddEmitFlags(oldImportDecls[0].AsNode(), printer.EFNoLeadingComments)
 
 	processedImports := slices.Clone(oldImportDecls)
 	if shouldRemove {
@@ -197,10 +199,6 @@ func organizeImportsWorker(
 			change.TrailingTriviaOptionInclude,
 		)
 	} else {
-		for _, imp := range newImportDecls {
-			changeTracker.SetEmitFlags(imp.AsNode(), printer.EFNoLeadingComments)
-		}
-
 		options := change.NodeOptions{
 			LeadingTriviaOption:  change.LeadingTriviaOptionExclude, // Preserve header comment
 			TrailingTriviaOption: change.TrailingTriviaOptionInclude,
@@ -211,9 +209,9 @@ func organizeImportsWorker(
 		changeTracker.ReplaceNodeWithNodes(sourceFile, oldImportDecls[0].AsNode(), newNodes, &options)
 
 		if len(oldImportDecls) > 1 {
-			for i := 1; i < len(oldImportDecls); i++ {
-				changeTracker.Delete(sourceFile, oldImportDecls[i].AsNode())
-			}
+			hasTrailingComment := changeTracker.NodeHasTrailingComment(sourceFile, oldImportDecls[0].AsNode(), options.TrailingTriviaOption)
+			oldNodes := core.Map(oldImportDecls[1:], func(s *ast.Statement) *ast.Node { return s.AsNode() })
+			changeTracker.DeleteNodes(sourceFile, oldNodes, change.LeadingTriviaOptionNone, change.TrailingTriviaOptionInclude, hasTrailingComment)
 		}
 	}
 }
@@ -242,7 +240,7 @@ func removeUnusedImports(oldImports []*ast.Statement, sourceFile *ast.SourceFile
 	jsxElementsPresent := (sourceFile.AsNode().SubtreeFacts() & ast.SubtreeContainsJsx) != 0
 	jsxModeNeedsExplicitImport := compilerOptions.Jsx == core.JsxEmitReact || compilerOptions.Jsx == core.JsxEmitReactNative
 
-	factory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	factory := changeTracker.NodeFactory
 	usedImports := make([]*ast.Statement, 0, len(oldImports))
 
 	for _, importDecl := range oldImports {
@@ -490,7 +488,7 @@ func coalesceImportsWorker(
 		})
 		coalescedImports = append(coalescedImports, categorized.sourcePhaseImports...)
 
-		factory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+		factory := changeTracker.NodeFactory
 
 		for i, group := range []importGroup{categorized.regularImports, categorized.typeOnlyImports} {
 			if group.isEmpty() {
@@ -814,6 +812,8 @@ func organizeExportsWorker(
 		return
 	}
 
+	changeTracker.AddEmitFlags(oldExportDecls[0].AsNode(), printer.EFNoLeadingComments)
+
 	specifierComparerFunc := lsutil.GetNamedImportSpecifierComparer(
 		lsutil.UserPreferences{OrganizeImportsTypeOrder: comparer.typeOrder},
 		comparer.namedImportComparer,
@@ -831,10 +831,6 @@ func organizeExportsWorker(
 				change.TrailingTriviaOptionInclude,
 			)
 		} else {
-			for _, exp := range newExportDecls {
-				changeTracker.AddEmitFlags(exp.AsNode(), printer.EFNoLeadingComments)
-			}
-
 			options := change.NodeOptions{
 				LeadingTriviaOption:  change.LeadingTriviaOptionExclude,
 				TrailingTriviaOption: change.TrailingTriviaOptionInclude,
@@ -845,9 +841,9 @@ func organizeExportsWorker(
 			changeTracker.ReplaceNodeWithNodes(sourceFile, oldExportDecls[0].AsNode(), newNodes, &options)
 
 			if len(oldExportDecls) > 1 {
-				for i := 1; i < len(oldExportDecls); i++ {
-					changeTracker.Delete(sourceFile, oldExportDecls[i].AsNode())
-				}
+				hasTrailingComment := changeTracker.NodeHasTrailingComment(sourceFile, oldExportDecls[0].AsNode(), options.TrailingTriviaOption)
+				oldNodes := core.Map(oldExportDecls[1:], func(s *ast.Statement) *ast.Node { return s.AsNode() })
+				changeTracker.DeleteNodes(sourceFile, oldNodes, change.LeadingTriviaOptionNone, change.TrailingTriviaOptionInclude, hasTrailingComment)
 			}
 		}
 	}
@@ -890,7 +886,7 @@ func coalesceExportsWorker(
 	})
 
 	var coalescedExports []*ast.Statement
-	factory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	factory := changeTracker.NodeFactory
 
 	for _, moduleSpecifier := range moduleSpecifierOrder {
 		group := exportsByModuleSpecifier[moduleSpecifier]

@@ -350,6 +350,23 @@ func (t *Tracker) DeleteNodeRange(sourceFile *ast.SourceFile, startNode *ast.Nod
 	t.ReplaceTextRangeWithText(sourceFile, core.NewTextRange(startPosition, endPosition), "")
 }
 
+// DeleteNodes deletes each node in nodes with specified trivia options, tracking multiline
+// trailing comments across consecutive nodes to avoid overlapping deletion ranges.
+func (t *Tracker) DeleteNodes(sourceFile *ast.SourceFile, nodes []*ast.Node, leadingTrivia LeadingTriviaOption, trailingTrivia TrailingTriviaOption, hasTrailingComment bool) {
+	for _, node := range nodes {
+		pos := t.getAdjustedStartPosition(sourceFile, node, leadingTrivia, hasTrailingComment)
+		end := t.getAdjustedEndPosition(sourceFile, node, trailingTrivia)
+		t.DeleteRange(sourceFile, core.NewTextRange(pos, end))
+		hasTrailingComment = t.getEndPositionOfMultilineTrailingComment(sourceFile, node, trailingTrivia) != 0
+	}
+}
+
+// NodeHasTrailingComment reports whether oldNode has a multiline trailing comment extending
+// past its end line when using trailingTrivia.
+func (t *Tracker) NodeHasTrailingComment(sourceFile *ast.SourceFile, oldNode *ast.Node, trailingTrivia TrailingTriviaOption) bool {
+	return t.getEndPositionOfMultilineTrailingComment(sourceFile, oldNode, trailingTrivia) != 0
+}
+
 // finishDeleteDeclarations processes all queued deletions with smart handling for lists and trailing commas.
 func (t *Tracker) finishDeleteDeclarations() {
 	deletedNodesInLists := make(map[*ast.Node]bool)
