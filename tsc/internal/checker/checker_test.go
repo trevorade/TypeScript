@@ -3,6 +3,7 @@ package checker_test
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -275,4 +276,119 @@ export type Initial = Box<"first">;
 	assert.Equal(t, c.GetTypeAtLocation(file.Statements.Nodes[1].AsTypeAliasDeclaration().Type), initial)
 	assert.Equal(t, c.TypeToString(initial), "Initial")
 	assert.Equal(t, len(c.GetDiagnostics(t.Context(), file)), 0)
+}
+
+func TestGetDeclaredTypeOfCyclicAlias(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		files     map[string]string
+		entry     tspath.RootedFilePath
+		wantCodes []int32
+	}{
+		{
+			name: "NamespaceSelfExport",
+			files: map[string]string{
+				"/repro.ts": `namespace ns.foo {}
+namespace ns {
+  export { foo };
+}
+/** {@link ns.foo.bar} */
+export const x = 1;
+`,
+			},
+			entry:     "/repro.ts",
+			wantCodes: []int32{1194, 2484},
+		},
+		{
+			name: "NamespaceMutualExport",
+			files: map[string]string{
+				"/repro.ts": `namespace ns.a {}
+namespace ns.b {}
+namespace ns {
+  export { b as a };
+  export { a as b };
+}
+/** {@link ns.a.bar} */
+export const x = 1;
+`,
+			},
+			entry:     "/repro.ts",
+			wantCodes: []int32{1194, 2484, 1194, 2484},
+		},
+		{
+			name: "ModuleConflictingExportNamespace",
+			files: map[string]string{
+				"/repro.ts": `export namespace foo {}
+export { foo };
+/** {@link foo.bar} */
+export const x = 1;
+`,
+			},
+			entry:     "/repro.ts",
+			wantCodes: []int32{2484},
+		},
+		{
+			name: "ModuleConflictingExportValue",
+			files: map[string]string{
+				"/repro.ts": `export const foo = 1;
+export { foo };
+/** {@link foo.bar} */
+export const x = 1;
+`,
+			},
+			entry:     "/repro.ts",
+			wantCodes: []int32{2323, 2323, 2484},
+		},
+		{
+			name: "NonCyclicMergedNamespaceAlias",
+			files: map[string]string{
+				"/a.ts": `export interface Real { bar: number }`,
+				"/b.ts": `export { Real as M } from "./a";
+export namespace M { export const v = 1; }
+`,
+				"/c.ts": `import { M } from "./b";
+export const x: M = { bar: 1 };
+/** {@link M.bar} */
+export const y = 2;
+`,
+			},
+			entry:     "/c.ts",
+			wantCodes: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fs := bundled.WrapFS(vfstest.FromMap(tc.files, tspath.CaseSensitive))
+			var rootFiles []tspath.RootedFilePath
+			for path := range tc.files {
+				rootFiles = append(rootFiles, tspath.RootedFilePath(path))
+			}
+			slices.Sort(rootFiles)
+			opts := &core.CompilerOptions{NoEmit: core.TSTrue, NoLib: core.TSTrue}
+			program, err := compiler.NewProgram(t.Context(), compiler.ProgramOptions{
+				Config: tsoptions.NewParsedCommandLine(opts, rootFiles, nil, "/", fs.CaseSensitivity()),
+				Host:   compiler.NewCompilerHost(fs, bundled.LibPath(), nil, nil, nil),
+			})
+			assert.NilError(t, err)
+			program.BindSourceFiles()
+			c, done := program.GetTypeChecker(t.Context())
+			defer done()
+
+			file := program.GetSourceFile(tc.entry)
+			diags := c.GetDiagnostics(t.Context(), file)
+			var gotCodes []int32
+			for _, d := range diags {
+				gotCodes = append(gotCodes, d.Code())
+			}
+			assert.DeepEqual(t, gotCodes, tc.wantCodes)
+			if len(tc.wantCodes) == 0 {
+				varType := c.GetTypeAtLocation(file.Statements.Nodes[1].AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0].Name())
+				assert.Equal(t, c.TypeToString(varType), "Real")
+			}
+		})
+	}
 }

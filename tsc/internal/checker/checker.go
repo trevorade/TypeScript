@@ -19342,7 +19342,11 @@ func (c *Checker) typeResolutionHasProperty(r *TypeResolution) bool {
 	case TypeSystemPropertyNameType:
 		return c.valueSymbolLinks.Get(r.target.(*ast.Symbol)).resolvedType != nil
 	case TypeSystemPropertyNameDeclaredType:
-		return c.typeAliasLinks.Get(r.target.(*ast.Symbol)).declaredType != nil
+		symbol := r.target.(*ast.Symbol)
+		if symbol.Flags()&ast.SymbolFlagsTypeAlias != 0 {
+			return c.typeAliasLinks.Get(symbol).declaredType != nil
+		}
+		return c.declaredTypeLinks.Get(symbol).declaredType != nil
 	case TypeSystemPropertyNameResolvedTypeArguments:
 		return r.target.(*Type).AsTypeReference().resolvedTypeArguments != nil
 	case TypeSystemPropertyNameResolvedBaseTypes:
@@ -25087,7 +25091,16 @@ func (c *Checker) evaluateEnumMember(expr *ast.Node, symbol *ast.Symbol, locatio
 func (c *Checker) getDeclaredTypeOfAlias(symbol *ast.Symbol) *Type {
 	links := c.declaredTypeLinks.Get(symbol)
 	if links.declaredType == nil {
-		links.declaredType = c.getDeclaredTypeOfSymbol(c.resolveAlias(symbol))
+		if !c.pushTypeResolution(symbol, TypeSystemPropertyNameDeclaredType) {
+			return c.errorType
+		}
+		t := c.getDeclaredTypeOfSymbol(c.resolveAlias(symbol))
+		if !c.popTypeResolution() {
+			t = c.errorType
+		}
+		if links.declaredType == nil {
+			links.declaredType = t
+		}
 	}
 	return links.declaredType
 }
